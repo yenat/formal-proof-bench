@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "formal-proof-bench"
+version = "0.1.0"
+description = "Formal theorem-proving benchmarks for the omegaeval harness: Megalodon theorems in Lean 4, checked by Lean's kernel"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["omegaeval"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.entry-points."omegaeval.environments"]
+megalodon = "fpbench.env:Megalodon"
+
+[tool.setuptools]
+packages = ["fpbench"]
+
+[tool.setuptools.package-data]
+fpbench = ["data/lean/*.lean"]

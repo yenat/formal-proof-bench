@@ -186,7 +186,27 @@ Each line has:
   everything before it);
 - `proof` (optional): a proof, for the oracle.
 
-How the fresh theorems are made is still being designed.
+#### How the fresh theorems are made
+
+`tools/fresh.py` generates statements that appear nowhere in the library, each
+together with a proof:
+
+- **One-step chain.** Theorem A says "for all xs, H1 → … → C". C is an instance
+  of a premise P of theorem B. The fresh theorem states A's premises, plus B's
+  other premises, and concludes B's conclusion. It is proved by applying B, with
+  A's conclusion standing for P.
+- **Two-step chain.** A one-step chain joined to a third theorem the same way.
+
+Statements identical to a library statement (up to renaming of bound variables)
+are dropped. Each statement gets a neutral name (`fresh_0001`, …) and variables
+`x1, x2, …`, so nothing the agent sees names the theorems it was built from.
+
+`tools/validate.py` then checks every generated proof with the benchmark's own
+checker, under the same rules as an agent's proof. Only accepted theorems are
+kept. Each theorem's `after` is the later of its source theorems, so it is
+provable from the declarations it is allowed to use.
+
+The generator and validator are public; the generated file is not.
 
 ## Licence
 

@@ -172,11 +172,21 @@ def check(statement: str, tactic: str, limit: int, heartbeats: int = HEARTBEATS)
             return Verdict(False, "time limit", seconds=time.monotonic() - t0)
         out = a.stdout + a.stderr
         if a.returncode != 0 or re.search(r":\d+:\d+: error", out):
-            first = next((l for l in out.splitlines() if ": error" in l), out.strip()[:200])
-            msg = first.split(": error", 1)[-1].lstrip(": ").strip()
+            # the first error with the lines after it (Lean prints the open goals there)
+            lines = out.splitlines()
+            at = next((i for i, l in enumerate(lines) if ": error" in l), None)
+            if at is None:
+                msg = out.strip()[:200]
+            else:
+                rest = [lines[at].split(": error", 1)[-1].lstrip(": ").strip()]
+                for l in lines[at + 1:]:
+                    if re.search(r":\d+:\d+: (error|warning|info)", l):
+                        break
+                    rest.append(l)
+                msg = "\n".join(rest).strip()
             if "heartbeats" in msg:
                 return Verdict(False, "budget exhausted (heartbeats)", seconds=time.monotonic() - t0)
-            return Verdict(False, "Lean error: " + msg[:300], seconds=time.monotonic() - t0)
+            return Verdict(False, "Lean error: " + msg[:1500], seconds=time.monotonic() - t0)
         # the stated type, elaborated in the guard's own context, to compare with
         tag = f"GUARD_{secrets.token_hex(8)}"
         guard = _GUARD.replace("{tag}", tag).replace("{att}", att).replace("{ref}", ref)

@@ -30,7 +30,7 @@ from . import lean_check, library
 MAX_REPLIES = 25
 MAX_ATTEMPTS = 8
 SEARCH_HITS = 15
-_FENCE = re.compile(r"```(?:lean4?|Lean)?\s*\n(.*?)```", re.S)
+_FENCE = re.compile(r"```(?:lean4?|Lean)?[ \t]*(?:\n|(?=\S))(.*?)```", re.S)
 
 _cache: dict[tuple, lean_check.Verdict] = {}      # (statement, proof, limit) -> verdict
 
@@ -65,6 +65,7 @@ class Megalodon(Environment):
         self.thm = self._instance(task, seed)
         self.replies = self.attempts = self.searches = 0
         self.solved = False
+        self.gave_up = False
         self.last = None
         self.kernel_seconds = 0.0
         self.used: list[str] = []
@@ -76,9 +77,12 @@ class Megalodon(Environment):
             f"and theorems), the bridge lemmas {', '.join(library.BRIDGE_LEMMAS)} (Megalodon's connectives "
             f"as Lean's), and Lean's core. Nothing after it, and not the theorem itself.\n\n"
             f"Reply with one of:\n"
-            f"- a Lean tactic proof (the text after `:= by`), optionally in a ```lean block;\n"
+            f"- a Lean tactic proof (the text after `:= by`), optionally in a ```lean block. Replies may "
+            f"reach the benchmark joined onto one line, so separate tactics with `;` (or give a term with "
+            f"`exact`), and do not repeat the theorem's header;\n"
             f"- search WORDS: earlier declarations whose name or statement contains every word;\n"
-            f"- show NAME: one earlier declaration in full.\n\n"
+            f"- show NAME: one earlier declaration in full;\n"
+            f"- give up: end the episode unproved.\n\n"
             f"Budget: {MAX_REPLIES} replies, at most {MAX_ATTEMPTS} of them proofs, "
             f"{lean_check.HEARTBEATS} Lean heartbeats per proof. A proof counts only if Lean's kernel "
             f"accepts it, it cites only earlier declarations, and it uses no axiom beyond the library's "
@@ -90,6 +94,8 @@ class Megalodon(Environment):
         s = str(text).strip()
         if not s:
             return None
+        if s.lower().strip(" .!") == "give up":
+            return "give up"
         m = re.match(r"^(search|show)\s+(.+)$", s, re.I | re.S)
         if m:
             return f"{m.group(1).lower()} {' '.join(m.group(2).split())}"
@@ -109,6 +115,10 @@ class Megalodon(Environment):
         if action is None:
             return Receipt(self._obs("Reply with a Lean tactic proof, `search WORDS` or `show NAME`."),
                            False, "unparseable", out, {})
+        if action == "give up":
+            self.last = "gave up"
+            self.gave_up = True
+            return Receipt(self._obs("Episode over: you gave up."), True, "gave up", True, {"verdict": "gave up"})
         verb, _, arg = action.partition(" ")
         if verb == "search":
             self.searches += 1
@@ -141,9 +151,15 @@ class Megalodon(Environment):
                 "choices": [], "answer": None}
 
     # -- privileged --------------------------------------------------------------
+    @property
+    def steps(self) -> int:
+        """Replies so far (the harness reads the score only from envs with `steps`)."""
+        return self.replies
+
     def score(self) -> dict:
         spent = self.replies >= MAX_REPLIES or self.attempts >= MAX_ATTEMPTS
-        terminal = "solved" if self.solved else ("budget_exhausted" if spent else "running")
+        terminal = ("solved" if self.solved else "gave_up" if self.gave_up
+                    else "budget_exhausted" if spent else "running")
         return {"success": self.solved, "utility": 1.0 if self.solved else 0.0, "terminal": terminal,
                 "steps": self.replies,
                 "metrics": {"theorem": self.thm["name"], "position": self.thm["limit"],

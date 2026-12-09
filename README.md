@@ -64,6 +64,22 @@ omegaeval run <agent> megalodon --seeds 1-50                 # the 50-theorem sa
 omegaeval run <agent> megalodon --task public --seeds 1-999  # all 999 theorems
 ```
 
+Two example agents are in `agents/`:
+
+- `llm_agent.py`: any OpenAI-compatible chat model, no tools (reads
+  `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL` from the environment).
+- `metta_agent.py`: a MeTTa backward-chaining prover. `MeTTa` answers with
+  proofs found offline (file in `FPBENCH_METTA_PROOFS`); `MeTTaLive` runs the
+  prover live on the statement it is given (`metta_live.py`; needs the prover
+  in `PROVER_DIR` and PeTTa in `PETTA`); `MeTTaThenLLM` hands theorems the
+  prover did not prove to the LLM agent.
+
+```toml
+[agents.llm]
+kind = "other"
+connect = { python = "llm_agent:LLM", cwd = "agents" }
+```
+
 ### 6. Read the results
 
 Each episode is recorded by the harness with its utility (1 = proved, 0 = not)
@@ -104,6 +120,11 @@ Each reply is one of:
 | a Lean tactic proof, optionally in a ` ```lean ` block | checked by Lean (a *proof attempt*) |
 | `search WORDS` | lists the earlier declarations whose name or statement contains every word (15 at most) |
 | `show NAME` | shows one earlier declaration in full; a theorem is shown without its proof |
+| `give up` | ends the episode unproved |
+
+The harness may join a reply onto one line before the benchmark sees it, so
+agents should separate tactics with `;` (or give a term with `exact`). A
+rejected proof is answered with Lean's error, including the open goals.
 
 ### Budget
 
@@ -163,6 +184,54 @@ the checker is tested against.
 | --- | --- |
 | oracle: replies with the library's own proof | 50 / 50 |
 | random: replies "I don't know" | 0 (tested on seeds 1–3) |
+| MeTTa backward chainer, proofs found offline and translated to Lean | 17 / 50 (291 / 999 on `public`) |
+
+### First agent runs (measured through the harness)
+
+All agents on the same theorems: the 50 of the `sample` task and the first 10 of
+the `fresh` task.
+
+| Agent | `sample` (50) | `fresh` (10) |
+| --- | --- | --- |
+| LLM, no tools (deepseek-v4-flash) | 21 / 50 | 8 / 10 |
+| MeTTa backward chainer | 17 / 50 (proofs found offline) | 7 / 10 (run live) |
+
+Counted together (a theorem proved by at least one of the two): 23 / 50 on
+`sample`, because each proves a few the other does not; 8 / 10 on `fresh`, because
+every fresh theorem MeTTa proves, the LLM proves too.
+
+Resources of the LLM: on `sample`, 129 proof attempts, 103 s of Lean time, 4.2 M
+input and 1.1 M output tokens; on `fresh`, 32 attempts, 27 s of Lean time, 1.2 M
+input and 0.3 M output tokens. Two `sample` episodes ended because the model
+service did not answer in time. The MeTTa prover's 291 offline proofs of
+`public` theorems were all accepted by the same checker. On `fresh` it runs live
+(`agents/metta_live.py`), using only the statement and the declarations before it:
+
+1. **Forward facts.** Earlier library theorems are applied to the theorem's
+   hypotheses (two rounds). A fact is kept only if, together with the hypotheses,
+   it fills all premises of one more library theorem that concludes the goal.
+2. **MeTTa proves the rest.** The statement, with the kept fact as an extra
+   hypothesis, is converted to MeTTa and proved by the backward chainer, with that
+   closing theorem first in its hints (hint lists widened 1, 3, 8, 12, 20). If this
+   fails, it tries without hints and then with hints from the statement alone.
+3. **Back to Lean.** The proof is converted to a Lean proof that includes the
+   forward step, and the benchmark's checker verifies it.
+
+The forward step was the fix: the chainer proved each step of a chain on its own,
+but with a long hint list it ran out of budget before joining them (1 / 10 without it).
+
+What the runs show:
+- The LLM proves a higher share of the fresh theorems (8 / 10) than of the published
+  ones (21 / 50), so its score does not come from remembered proofs. The current fresh
+  set, chains of two or three library theorems, is too easy for it; a harder generator
+  is planned.
+- The MeTTa prover, run live, proves 7 of the 10 fresh theorems, close to the LLM's 8,
+  with no model and no tokens. Its misses need longer chains than one forward step.
+- The agents are complementary on `sample`: each proves theorems the other does not.
+- Later theorems are much harder: on `sample` theorems 1-20 the LLM proves 13 and MeTTa
+  12; on theorems 21-50, 8 and 5.
+- No rejected LLM attempt cited a forbidden declaration or axiom; the failures are Lean
+  errors, most often a wrong `intro`.
 
 `omegaeval conform megalodon` passes all 9 adapter checks.
 
